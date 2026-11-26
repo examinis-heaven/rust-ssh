@@ -6,6 +6,7 @@ cd /d "%~dp0"
 set "SSH_PORT=2222"
 set "SSH_USER=admin"
 set "SSH_PASS="
+set "SSH_HOST_KEY=host_key_ed25519"
 
 if exist "config.env" (
     for /f "usebackq tokens=1,* delims==" %%A in ("config.env") do (
@@ -56,5 +57,9 @@ echo   Tekan Ctrl+C untuk menghentikan server.
 echo ========================================================
 echo.
 
-"%BIN%" -p %SSH_PORT% -u "%SSH_USER%:%SSH_PASS%"
+if "%SSH_HOST_KEY%"=="" (
+    "%BIN%" -p %SSH_PORT% -u "%SSH_USER%:%SSH_PASS%"
+) else (
+    "%BIN%" -p %SSH_PORT% -u "%SSH_USER%:%SSH_PASS%" -k "%~dp0%SSH_HOST_KEY%"
+)
 pause

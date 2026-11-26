@@ -1,7 +1,20 @@
-/target
-/bin
-/ssh-realese
-host_key_ed25519
-report*.txt
-*.log
+# Build & portable release outputs
+/target/
+/bin/
+/ssh-realese/
 *.zip
+
+# Internal notes, roadmap & QA reports
+/rencana-update/
+/report/
+report*.txt
+*_INTERNAL.md
+
+# Runtime keys & logs
+host_key_*
+authorized_keys
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db

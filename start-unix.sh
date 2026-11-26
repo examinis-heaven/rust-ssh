@@ -7,6 +7,7 @@ cd "$SCRIPT_DIR"
 SSH_PORT="2222"
 SSH_USER="admin"
 SSH_PASS=""
+SSH_HOST_KEY="host_key_ed25519"
 
 if [ -f "config.env" ]; then
   while IFS='=' read -r key val; do
@@ -17,6 +18,7 @@ if [ -f "config.env" ]; then
       SSH_PORT) SSH_PORT="$val" ;;
       SSH_USER) SSH_USER="$val" ;;
       SSH_PASS) SSH_PASS="$val" ;;
+      SSH_HOST_KEY) SSH_HOST_KEY="$val" ;;
     esac
   done < "config.env"
 fi
@@ -89,4 +91,8 @@ echo "  Tekan Ctrl+C untuk menghentikan server."
 echo "========================================================"
 echo ""
 
-exec "$BIN" -p "$SSH_PORT" -u "${SSH_USER}:${SSH_PASS}"
+if [ -n "$SSH_HOST_KEY" ]; then
+  exec "$BIN" -p "$SSH_PORT" -u "${SSH_USER}:${SSH_PASS}" -k "$SCRIPT_DIR/$SSH_HOST_KEY"
+else
+  exec "$BIN" -p "$SSH_PORT" -u "${SSH_USER}:${SSH_PASS}"
+fi
