@@ -1,0 +1,60 @@
+@echo off
+setlocal enabledelayedexpansion
+
+cd /d "%~dp0"
+
+set "SSH_PORT=2222"
+set "SSH_USER=admin"
+set "SSH_PASS="
+
+if exist "config.env" (
+    for /f "usebackq tokens=1,* delims==" %%A in ("config.env") do (
+        set "KEY=%%A"
+        set "VAL=%%B"
+        if not "!KEY!"=="" if not "!KEY:~0,1!"=="#" (
+            set "!KEY!=!VAL!"
+        )
+    )
+)
+
+set "ARCH_DIR=windows-amd64"
+if /i "%PROCESSOR_ARCHITECTURE%"=="x86" if "%PROCESSOR_ARCHITEW6432%"=="" set "ARCH_DIR=windows-386"
+if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH_DIR=windows-arm64"
+if /i "%PROCESSOR_ARCHITEW6432%"=="ARM64" set "ARCH_DIR=windows-arm64"
+
+set "BIN=%~dp0bin\%ARCH_DIR%\rust-sshd.exe"
+if not exist "%BIN%" if exist "%~dp0target\release\rust-sshd.exe" (
+    set "BIN=%~dp0target\release\rust-sshd.exe"
+)
+
+if not exist "%BIN%" (
+    echo [ERROR] Binary tidak ditemukan: %BIN%
+    echo         Jalankan "cargo build --release" atau ".\build-all.ps1" terlebih dahulu.
+    pause
+    exit /b 1
+)
+
+echo ========================================================
+echo   Portable Rust SSH Server (rust-sshd) - Windows (%ARCH_DIR%)
+echo ========================================================
+echo   Port     : %SSH_PORT%
+echo   User     : %SSH_USER%
+if "%SSH_PASS%"=="" (
+    echo   Password : kosong / tanpa password
+) else (
+    echo   Password : aktif sesuai config.env
+)
+echo.
+echo   IP Lokal perangkat ini:
+for /f "tokens=2 delims=:" %%I in ('ipconfig ^| findstr /i "IPv4"') do (
+    for /f "tokens=* delims= " %%J in ("%%I") do (
+        echo     ssh -p %SSH_PORT% %SSH_USER%@%%J
+    )
+)
+echo.
+echo   Tekan Ctrl+C untuk menghentikan server.
+echo ========================================================
+echo.
+
+"%BIN%" -p %SSH_PORT% -u "%SSH_USER%:%SSH_PASS%"
+pause

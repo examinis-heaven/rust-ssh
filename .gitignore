@@ -1,0 +1,6 @@
+/target
+/bin
+/ssh-realese
+host_key_ed25519
+*.log
+*.zip

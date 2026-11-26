@@ -1,0 +1,121 @@
+name: Build Multi-Platform Portable Rust SSH
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            dir: windows-amd64
+            bin: rust-sshd.exe
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            dir: windows-arm64
+            bin: rust-sshd.exe
+          - os: windows-latest
+            target: i686-pc-windows-msvc
+            dir: windows-386
+            bin: rust-sshd.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            dir: linux-amd64
+            bin: rust-sshd
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            dir: linux-arm64
+            bin: rust-sshd
+          - os: ubuntu-latest
+            target: armv7-unknown-linux-musleabihf
+            dir: linux-armv7
+            bin: rust-sshd
+            zigbuild: true
+          - os: ubuntu-latest
+            target: arm-unknown-linux-musleabi
+            dir: linux-arm
+            bin: rust-sshd
+            zigbuild: true
+          - os: ubuntu-latest
+            target: i686-unknown-linux-musl
+            dir: linux-386
+            bin: rust-sshd
+            zigbuild: true
+          - os: ubuntu-latest
+            target: riscv64gc-unknown-linux-musl
+            dir: linux-riscv64
+            bin: rust-sshd
+            zigbuild: true
+          - os: ubuntu-latest
+            target: x86_64-unknown-freebsd
+            dir: freebsd-amd64
+            bin: rust-sshd
+            zigbuild: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            dir: macos-amd64
+            bin: rust-sshd
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            dir: macos-arm64
+            bin: rust-sshd
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools (Linux)
+        if: runner.os == 'Linux' && !matrix.zigbuild
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Setup Zig & cargo-zigbuild
+        if: matrix.zigbuild
+        run: |
+          pip3 install ziglang
+          cargo install cargo-zigbuild --locked
+      - name: Build release binary
+        run: |
+          if [ "${{ matrix.zigbuild }}" = "true" ]; then
+            cargo zigbuild --release --target ${{ matrix.target }}
+          else
+            cargo build --release --target ${{ matrix.target }}
+          fi
+        shell: bash
+      - name: Stage binary
+        shell: bash
+        run: |
+          mkdir -p dist/bin/${{ matrix.dir }}
+          cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/bin/${{ matrix.dir }}/${{ matrix.bin }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.dir }}
+          path: dist/bin/${{ matrix.dir }}/${{ matrix.bin }}
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Assemble portable bundle
+        run: |
+          mkdir -p bundle/bin
+          for d in windows-amd64 windows-arm64 windows-386 linux-amd64 linux-arm64 linux-armv7 linux-arm linux-386 linux-riscv64 freebsd-amd64 macos-amd64 macos-arm64; do
+            mkdir -p "bundle/bin/$d"
+            cp "artifacts/bin-$d/"* "bundle/bin/$d/"
+          done
+          cp config.env setup-1click.cmd setup-macos.command start-unix.sh start-windows.bat README.md bundle/
+          chmod +x bundle/setup-1click.cmd bundle/setup-macos.command bundle/start-unix.sh
+          cd bundle && zip -r ../rust-ssh-portable.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-ssh-portable
+          path: rust-ssh-portable.zip
