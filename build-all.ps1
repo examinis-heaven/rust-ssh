@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 Write-Host "Building rust-sshd (native Windows release)..." -ForegroundColor Cyan
 cargo build --release

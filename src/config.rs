@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Parser;
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
+use russh::{MethodKind, MethodSet};
 use subtle::ConstantTimeEq;
 
 #[derive(Parser, Debug, Clone)]
@@ -32,8 +33,13 @@ pub struct Cli {
     pub host_key: Option<PathBuf>,
 
     /// Path to OpenSSH authorized_keys file for public-key authentication
+    /// (in addition to ~/.ssh/authorized_keys which is checked automatically)
     #[arg(long = "authorized-keys", value_name = "PATH")]
     pub authorized_keys: Option<PathBuf>,
+
+    /// Maximum password retry attempts per SSH connection
+    #[arg(long = "max-auth-tries", default_value_t = 3)]
+    pub max_auth_tries: usize,
 
     /// Override default shell executable
     #[arg(long = "shell", value_name = "PATH")]
@@ -53,7 +59,8 @@ pub struct UserCredential {
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub users: Vec<UserCredential>,
-    pub authorized_keys: Vec<PublicKey>,
+    pub authorized_keys_path: Option<PathBuf>,
+    pub max_auth_tries: usize,
     pub shell: Option<String>,
 }
 
@@ -76,16 +83,33 @@ impl AppState {
             }
         }
 
-        let authorized_keys = match &cli.authorized_keys {
-            Some(path) => load_authorized_keys(path)?,
-            None => Vec::new(),
-        };
+        // Validate explicit --authorized-keys file upfront if provided
+        if let Some(ref path) = cli.authorized_keys {
+            let _ = load_authorized_keys(path)?;
+        }
 
         Ok(Self {
             users,
-            authorized_keys,
+            authorized_keys_path: cli.authorized_keys.clone(),
+            max_auth_tries: cli.max_auth_tries.max(1),
             shell: cli.shell.clone(),
         })
+    }
+
+    pub fn any_passwordless_user(&self) -> bool {
+        self.users.iter().any(|u| u.password.is_empty())
+    }
+
+    /// Authentication methods advertised by this server (never advertises unsupported
+    /// methods like `hostbased` or `keyboard-interactive`).
+    pub fn allowed_auth_methods(&self) -> MethodSet {
+        let mut methods = MethodSet::empty();
+        if self.any_passwordless_user() {
+            methods.push(MethodKind::None);
+        }
+        methods.push(MethodKind::PublicKey);
+        methods.push(MethodKind::Password);
+        methods
     }
 
     pub fn allows_none_auth(&self, username: &str) -> bool {
@@ -100,17 +124,35 @@ impl AppState {
         })
     }
 
+    /// Checks explicit `--authorized-keys` AND `~/.ssh/authorized_keys` dynamically
+    /// so newly added keys work immediately without restarting the server.
     pub fn verify_public_key(&self, username: &str, key: &PublicKey) -> bool {
-        if self.authorized_keys.is_empty() {
-            return false;
-        }
         let user_known = self.users.iter().any(|u| u.username == username);
         if !user_known {
             return false;
         }
-        self.authorized_keys
-            .iter()
-            .any(|allowed| allowed.key_data() == key.key_data())
+
+        let mut candidate_paths = Vec::new();
+        if let Some(ref p) = self.authorized_keys_path {
+            candidate_paths.push(p.clone());
+        }
+        if let Some(home) = dirs::home_dir() {
+            let default_ak = home.join(".ssh").join("authorized_keys");
+            if !candidate_paths.contains(&default_ak) {
+                candidate_paths.push(default_ak);
+            }
+        }
+
+        for path in candidate_paths {
+            if let Ok(keys) = load_authorized_keys(&path)
+                && keys
+                    .iter()
+                    .any(|allowed| allowed.key_data() == key.key_data())
+            {
+                return true;
+            }
+        }
+        false
     }
 }
 

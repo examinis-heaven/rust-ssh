@@ -2,5 +2,6 @@
 /bin
 /ssh-realese
 host_key_ed25519
+report*.txt
 *.log
 *.zip
