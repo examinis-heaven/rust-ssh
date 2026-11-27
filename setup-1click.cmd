@@ -116,6 +116,7 @@ exit 0
 
 :WIN_MAIN
 setlocal enabledelayedexpansion
+chcp 65001 >nul 2>&1
 cd /d "%~dp0"
 
 set "SSH_PORT=2222"

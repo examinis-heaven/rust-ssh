@@ -45,6 +45,10 @@ pub struct Cli {
     #[arg(long = "shell", value_name = "PATH")]
     pub shell: Option<String>,
 
+    /// Disable Wi-Fi QR code display on startup
+    #[arg(long = "no-qr")]
+    pub no_qr: bool,
+
     /// Enable verbose debug logging
     #[arg(short = 'v', long = "verbose")]
     pub verbose: bool,

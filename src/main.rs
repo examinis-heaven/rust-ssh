@@ -2,6 +2,7 @@ mod config;
 mod exec;
 mod server;
 mod sftp;
+mod wifi;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -67,6 +68,7 @@ async fn main() -> Result<()> {
 
     let addr = format!("{}:{}", cli.host, cli.port);
     let listener = TcpListener::bind(&addr).await?;
+    wifi::print_wifi_banner(!cli.no_qr);
     info!(
         "rust-sshd v{} listening on {} (users: {}, PTY/ConPTY, SFTP/SCP, -L/-R forwarding enabled)",
         env!("CARGO_PKG_VERSION"),
