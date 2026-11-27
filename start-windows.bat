@@ -36,6 +36,24 @@ if not exist "%BIN%" (
     exit /b 1
 )
 
+REM Coba buka Windows Firewall Inbound & Outbound otomatis jika dijalankan sebagai Administrator
+net session >nul 2>&1
+if %errorlevel%==0 (
+    netsh advfirewall firewall show rule name="Portable-RustSSH-In-%SSH_PORT%" >nul 2>&1
+    if errorlevel 1 (
+        netsh advfirewall firewall add rule name="Portable-RustSSH-In-%SSH_PORT%" dir=in action=allow protocol=TCP localport=%SSH_PORT% profile=any enable=yes >nul 2>&1
+    )
+    netsh advfirewall firewall show rule name="Portable-RustSSH-Out-%SSH_PORT%" >nul 2>&1
+    if errorlevel 1 (
+        netsh advfirewall firewall add rule name="Portable-RustSSH-Out-%SSH_PORT%" dir=out action=allow protocol=TCP localport=%SSH_PORT% profile=any enable=yes >nul 2>&1
+    )
+    netsh advfirewall firewall delete rule name="Portable-RustSSH-App-In" >nul 2>&1
+    netsh advfirewall firewall delete rule name="Portable-RustSSH-App-Out" >nul 2>&1
+    netsh advfirewall firewall add rule name="Portable-RustSSH-App-In" dir=in action=allow program="%BIN%" profile=any enable=yes >nul 2>&1
+    netsh advfirewall firewall add rule name="Portable-RustSSH-App-Out" dir=out action=allow program="%BIN%" profile=any enable=yes >nul 2>&1
+    echo [OK] Rule Windows Firewall Inbound ^& Outbound ^(port %SSH_PORT% + binary, all profiles^) aktif.
+)
+
 echo ========================================================
 echo   Portable Rust SSH Server (rust-sshd) - Windows (%ARCH_DIR%)
 echo ========================================================

@@ -69,9 +69,16 @@ if [ "$OS_DIR" = "macos" ] && command -v xattr >/dev/null 2>&1; then
   xattr -dr com.apple.quarantine "$SCRIPT_DIR" 2>/dev/null || true
 fi
 
-if [ "$OS_DIR" = "linux" ] && command -v ufw >/dev/null 2>&1; then
-  if [ "$(id -u)" -eq 0 ]; then
-    ufw allow "${SSH_PORT}/tcp" >/dev/null 2>&1 || true
+if [ "$OS_DIR" = "linux" ] && [ "$(id -u)" -eq 0 ]; then
+  if command -v ufw >/dev/null 2>&1; then
+    ufw allow in "${SSH_PORT}/tcp" >/dev/null 2>&1 || true
+    ufw allow out "${SSH_PORT}/tcp" >/dev/null 2>&1 || true
+  elif command -v firewall-cmd >/dev/null 2>&1; then
+    firewall-cmd --add-port="${SSH_PORT}/tcp" >/dev/null 2>&1 || true
+    firewall-cmd --permanent --add-port="${SSH_PORT}/tcp" >/dev/null 2>&1 || true
+  elif command -v iptables >/dev/null 2>&1; then
+    iptables -C INPUT -p tcp --dport "$SSH_PORT" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport "$SSH_PORT" -j ACCEPT 2>/dev/null || true
+    iptables -C OUTPUT -p tcp --sport "$SSH_PORT" -j ACCEPT 2>/dev/null || iptables -I OUTPUT -p tcp --sport "$SSH_PORT" -j ACCEPT 2>/dev/null || true
   fi
 fi
 
@@ -151,14 +158,22 @@ if not exist "%BIN%" (
     exit /b 1
 )
 
-REM Coba buka port Windows Firewall otomatis jika dijalankan sebagai Administrator
+REM Coba buka port Windows Firewall (Inbound + Outbound, semua profile) otomatis jika dijalankan sebagai Administrator
 net session >nul 2>&1
 if %errorlevel%==0 (
-    netsh advfirewall firewall show rule name="Portable-RustSSH-%SSH_PORT%" >nul 2>&1
+    netsh advfirewall firewall show rule name="Portable-RustSSH-In-%SSH_PORT%" >nul 2>&1
     if errorlevel 1 (
-        netsh advfirewall firewall add rule name="Portable-RustSSH-%SSH_PORT%" dir=in action=allow protocol=TCP localport=%SSH_PORT% >nul 2>&1
-        echo [OK] Rule Windows Firewall untuk port %SSH_PORT% berhasil ditambahkan.
+        netsh advfirewall firewall add rule name="Portable-RustSSH-In-%SSH_PORT%" dir=in action=allow protocol=TCP localport=%SSH_PORT% profile=any enable=yes >nul 2>&1
     )
+    netsh advfirewall firewall show rule name="Portable-RustSSH-Out-%SSH_PORT%" >nul 2>&1
+    if errorlevel 1 (
+        netsh advfirewall firewall add rule name="Portable-RustSSH-Out-%SSH_PORT%" dir=out action=allow protocol=TCP localport=%SSH_PORT% profile=any enable=yes >nul 2>&1
+    )
+    netsh advfirewall firewall delete rule name="Portable-RustSSH-App-In" >nul 2>&1
+    netsh advfirewall firewall delete rule name="Portable-RustSSH-App-Out" >nul 2>&1
+    netsh advfirewall firewall add rule name="Portable-RustSSH-App-In" dir=in action=allow program="%BIN%" profile=any enable=yes >nul 2>&1
+    netsh advfirewall firewall add rule name="Portable-RustSSH-App-Out" dir=out action=allow program="%BIN%" profile=any enable=yes >nul 2>&1
+    echo [OK] Rule Windows Firewall Inbound ^& Outbound ^(port %SSH_PORT% + binary, all profiles^) aktif.
 )
 
 echo ========================================================

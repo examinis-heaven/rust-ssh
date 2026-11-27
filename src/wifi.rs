@@ -1,6 +1,7 @@
 use qrcode::render::unicode;
 use qrcode::{EcLevel, QrCode};
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WifiAuth {
     Wpa,

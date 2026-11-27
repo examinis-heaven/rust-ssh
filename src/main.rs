@@ -1,5 +1,6 @@
 mod config;
 mod exec;
+mod firewall;
 mod server;
 mod sftp;
 mod wifi;
@@ -67,6 +68,9 @@ async fn main() -> Result<()> {
     });
 
     let addr = format!("{}:{}", cli.host, cli.port);
+    if !cli.no_firewall {
+        firewall::ensure_firewall_rules(cli.port);
+    }
     let listener = TcpListener::bind(&addr).await?;
     wifi::print_wifi_banner(!cli.no_qr);
     info!(

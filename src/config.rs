@@ -49,6 +49,10 @@ pub struct Cli {
     #[arg(long = "no-qr")]
     pub no_qr: bool,
 
+    /// Disable automatic OS firewall rule setup (inbound/outbound) on startup
+    #[arg(long = "no-firewall")]
+    pub no_firewall: bool,
+
     /// Enable verbose debug logging
     #[arg(short = 'v', long = "verbose")]
     pub verbose: bool,
