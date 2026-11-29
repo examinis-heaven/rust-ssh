@@ -112,8 +112,8 @@ jobs:
             mkdir -p "bundle/bin/$d"
             cp "artifacts/bin-$d/"* "bundle/bin/$d/"
           done
-          cp config.env setup-1click.cmd setup-macos.command start-unix.sh start-windows.bat README.md bundle/
-          chmod +x bundle/setup-1click.cmd bundle/setup-macos.command bundle/start-unix.sh
+          cp config.env setup-1click.cmd setup-macos.command start-unix.sh start-windows.bat install-service.cmd uninstall-service.cmd update.cmd README.md LICENSE-MIT LICENSE-APACHE bundle/
+          chmod +x bundle/setup-1click.cmd bundle/setup-macos.command bundle/start-unix.sh bundle/install-service.cmd bundle/uninstall-service.cmd bundle/update.cmd
           cd bundle && zip -r ../rust-ssh-portable.zip .
       - uses: actions/upload-artifact@v4
         with:

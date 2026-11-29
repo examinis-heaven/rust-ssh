@@ -53,9 +53,84 @@ pub struct Cli {
     #[arg(long = "no-firewall")]
     pub no_firewall: bool,
 
+    /// Install and start rust-sshd as a persistent OS background service (survives reboot)
+    #[arg(long = "install-service")]
+    pub install_service: bool,
+
+    /// Stop and remove the installed OS background service
+    #[arg(long = "uninstall-service")]
+    pub uninstall_service: bool,
+
+    /// Show current status of the installed OS background service
+    #[arg(long = "service-status")]
+    pub service_status: bool,
+
+    /// Check GitHub Releases for a newer version of rust-sshd
+    #[arg(long = "check-update")]
+    pub check_update: bool,
+
+    /// Self-update rust-sshd binary directly from GitHub Releases
+    #[arg(long = "update")]
+    pub update: bool,
+
+    /// Force re-download & replace binary even if already on the latest version
+    #[arg(long = "force-update")]
+    pub force_update: bool,
+
+    /// GitHub repository (`owner/repo`) used by --update / --check-update
+    #[arg(long = "update-repo", default_value = "examinis-heaven/rust-ssh")]
+    pub update_repo: String,
+
+    /// Internal flag used by Windows Service Control Manager (SCM)
+    #[arg(long = "service-run", hide = true)]
+    pub service_run: bool,
+
     /// Enable verbose debug logging
     #[arg(short = 'v', long = "verbose")]
     pub verbose: bool,
+}
+
+impl Cli {
+    /// Builds CLI arguments for running `rust-sshd` inside a background OS service.
+    pub fn service_launch_args(&self, host_key_path: &Path, include_win_service_run: bool) -> Vec<String> {
+        let mut args = Vec::new();
+        if include_win_service_run {
+            args.push("--service-run".to_string());
+        }
+        args.push("-H".to_string());
+        args.push(self.host.clone());
+        args.push("-p".to_string());
+        args.push(self.port.to_string());
+        if self.users.is_empty() {
+            args.push("-u".to_string());
+            args.push("admin:".to_string());
+        } else {
+            for u in &self.users {
+                args.push("-u".to_string());
+                args.push(u.clone());
+            }
+        }
+        args.push("-k".to_string());
+        args.push(host_key_path.to_string_lossy().into_owned());
+        args.push("--max-auth-tries".to_string());
+        args.push(self.max_auth_tries.to_string());
+        if let Some(ref ak) = self.authorized_keys {
+            args.push("--authorized-keys".to_string());
+            args.push(ak.to_string_lossy().into_owned());
+        }
+        if let Some(ref sh) = self.shell {
+            args.push("--shell".to_string());
+            args.push(sh.clone());
+        }
+        args.push("--no-qr".to_string());
+        if self.no_firewall {
+            args.push("--no-firewall".to_string());
+        }
+        if self.verbose {
+            args.push("-v".to_string());
+        }
+        args
+    }
 }
 
 #[derive(Debug, Clone)]

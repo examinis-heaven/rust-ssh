@@ -67,3 +67,18 @@ if ((Get-Command cargo-zigbuild -ErrorAction SilentlyContinue) -and (Get-Command
 } else {
     Write-Host "Tip: Install 'pip install ziglang' + 'cargo install cargo-zigbuild' (or push to GitHub Actions) to build all 12 platform binaries automatically." -ForegroundColor Yellow
 }
+
+# Always sync latest ready-to-use portable bundle into ssh-realese/
+Write-Host "`n=== Syncing portable bundle to ssh-realese/ ===" -ForegroundColor Cyan
+Get-Process -Name rust-sshd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*ssh-realese*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 200
+$releaseDir = Join-Path $PSScriptRoot "ssh-realese"
+New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+Copy-Item -Recurse -Force (Join-Path $PSScriptRoot "bin") $releaseDir
+foreach ($f in @("config.env", "setup-1click.cmd", "setup-macos.command", "start-windows.bat", "start-unix.sh", "install-service.cmd", "uninstall-service.cmd", "update.cmd", "README.md", "LICENSE-MIT", "LICENSE-APACHE")) {
+    $srcFile = Join-Path $PSScriptRoot $f
+    if (Test-Path $srcFile) {
+        Copy-Item -Force $srcFile (Join-Path $releaseDir $f)
+    }
+}
+Write-Host "[OK] ssh-realese/ updated with all latest binaries and launchers." -ForegroundColor Green

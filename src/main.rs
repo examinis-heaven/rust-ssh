@@ -2,7 +2,9 @@ mod config;
 mod exec;
 mod firewall;
 mod server;
+mod service;
 mod sftp;
+mod updater;
 mod wifi;
 
 use std::borrow::Cow;
@@ -14,6 +16,7 @@ use anyhow::Result;
 use clap::Parser;
 use russh::SshId;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -35,10 +38,36 @@ impl Drop for ActiveConnGuard {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    updater::cleanup_old_binary();
     let cli = Cli::parse();
 
+    // Self-updater commands (GitHub Releases)
+    if cli.check_update {
+        return updater::check_update(&cli.update_repo);
+    }
+    if cli.update || cli.force_update {
+        return updater::self_update(&cli.update_repo, cli.force_update);
+    }
+
+    // Service management subcommands (install / uninstall / status)
+    if cli.install_service {
+        return service::install_service(&cli);
+    }
+    if cli.uninstall_service {
+        return service::uninstall_service();
+    }
+    if cli.service_status {
+        return service::service_status();
+    }
+
+    // Windows Service Control Manager (SCM) entrypoint
+    #[cfg(windows)]
+    if cli.service_run {
+        return service::run_windows_service(cli);
+    }
+
+    // Default: Portable foreground mode (100% preserved!)
     let default_level = if cli.verbose { "debug" } else { "info" };
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -47,6 +76,26 @@ async fn main() -> Result<()> {
         .with_target(false)
         .init();
 
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+
+    rt.block_on(async move {
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                let _ = shutdown_tx.send(true);
+            }
+        });
+        run_ssh_server(cli, shutdown_rx, false).await
+    })
+}
+
+pub async fn run_ssh_server(
+    cli: Cli,
+    mut shutdown_rx: watch::Receiver<bool>,
+    is_service_mode: bool,
+) -> Result<()> {
     let state = Arc::new(AppState::from_cli(&cli)?);
     let host_key = load_or_generate_host_key(cli.host_key.as_deref())?;
 
@@ -72,11 +121,15 @@ async fn main() -> Result<()> {
         firewall::ensure_firewall_rules(cli.port);
     }
     let listener = TcpListener::bind(&addr).await?;
-    wifi::print_wifi_banner(!cli.no_qr);
+    if !is_service_mode {
+        wifi::print_wifi_banner(!cli.no_qr);
+    }
+
     info!(
-        "rust-sshd v{} listening on {} (users: {}, PTY/ConPTY, SFTP/SCP, -L/-R forwarding enabled)",
+        "rust-sshd v{} listening on {} [mode={}] (users: {}, PTY/ConPTY, SFTP/SCP, -L/-R forwarding enabled)",
         env!("CARGO_PKG_VERSION"),
         addr,
+        if is_service_mode { "service" } else { "portable" },
         state
             .users
             .iter()
@@ -135,9 +188,11 @@ async fn main() -> Result<()> {
                     }
                 }
             }
-            _ = tokio::signal::ctrl_c() => {
-                info!("Shutting down rust-sshd...");
-                break;
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    info!("Shutting down rust-sshd...");
+                    break;
+                }
             }
         }
     }

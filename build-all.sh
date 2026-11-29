@@ -54,3 +54,12 @@ if command -v cargo-zigbuild >/dev/null 2>&1; then
 else
   echo "Tip: Install 'zig' + 'cargo install cargo-zigbuild' (or use GitHub Actions) to build all 6 platform binaries."
 fi
+
+echo "=== Syncing portable bundle to ssh-realese/ ==="
+mkdir -p "$SCRIPT_DIR/ssh-realese"
+cp -rf "$SCRIPT_DIR/bin" "$SCRIPT_DIR/ssh-realese/"
+for f in config.env setup-1click.cmd setup-macos.command start-unix.sh start-windows.bat install-service.cmd uninstall-service.cmd update.cmd README.md LICENSE-MIT LICENSE-APACHE; do
+  [ -f "$SCRIPT_DIR/$f" ] && cp -f "$SCRIPT_DIR/$f" "$SCRIPT_DIR/ssh-realese/$f"
+done
+chmod +x "$SCRIPT_DIR/ssh-realese/"*.cmd "$SCRIPT_DIR/ssh-realese/"*.sh "$SCRIPT_DIR/ssh-realese/"*.command 2>/dev/null || true
+echo "[OK] ssh-realese/ updated."
