@@ -4,6 +4,13 @@
 /ssh-realese/
 *.zip
 
+# Android Gradle build & staged jniLibs binaries
+/android-app/.gradle/
+/android-app/build/
+/android-app/app/build/
+/android-app/local.properties
+/android-app/app/src/main/jniLibs/
+
 # Internal notes, roadmap & QA reports
 /rencana-update/
 /report/
