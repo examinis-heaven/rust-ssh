@@ -188,11 +188,11 @@ class MainActivity : Activity() {
             val c = readInputs()
             Thread {
                 SshForegroundService.appendLog("[INFO] Mengaktifkan ADB Wireless port ${c.adbPort}...")
-                val res = AdbWirelessHelper.enable(c.adbPort, c.useRoot)
-                SshForegroundService.activeAdbPort = res.activePort
+                val res = AdbWirelessHelper.enable(this, c.adbPort, c.useRoot)
+                SshForegroundService.lastAdbStatus = res.status
                 SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
                 runOnUiThread {
-                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
                     refreshUi()
                 }
             }.start()
@@ -201,8 +201,8 @@ class MainActivity : Activity() {
             val c = readInputs()
             Thread {
                 SshForegroundService.appendLog("[INFO] Mematikan ADB Wireless...")
-                val res = AdbWirelessHelper.disable(c.useRoot)
-                SshForegroundService.activeAdbPort = res.activePort
+                val res = AdbWirelessHelper.disable(this, c.useRoot)
+                SshForegroundService.lastAdbStatus = res.status
                 SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
                 runOnUiThread {
                     Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
@@ -210,8 +210,12 @@ class MainActivity : Activity() {
                 }
             }.start()
         }
-        adbBtnRow.addView(adbOnBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        adbBtnRow.addView(adbOffBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val devSettingsBtn = makeSecondaryButton("Dev / Wireless ADB") {
+            openDeveloperOptions()
+        }
+        adbBtnRow.addView(adbOnBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        adbBtnRow.addView(adbOffBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        adbBtnRow.addView(devSettingsBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         adbCard.addView(adbBtnRow)
         root.addView(adbCard, marginBottom(dp(14)))
 
@@ -239,7 +243,7 @@ class MainActivity : Activity() {
         }
         val refreshBtn = makeSecondaryButton("Refresh IP") {
             Thread {
-                SshForegroundService.activeAdbPort = AdbWirelessHelper.getCurrentPort()
+                SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this)
                 runOnUiThread { refreshUi() }
             }.start()
         }
@@ -302,7 +306,7 @@ class MainActivity : Activity() {
         super.onStart()
         SshForegroundService.addListener(stateListener)
         Thread {
-            SshForegroundService.activeAdbPort = AdbWirelessHelper.getCurrentPort()
+            SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this)
             runOnUiThread { refreshUi() }
         }.start()
         refreshUi()
@@ -343,12 +347,14 @@ class MainActivity : Activity() {
         toggleBtn.text = if (running) "STOP SSH SERVER" else "START SSH SERVER"
         toggleBtn.background = roundedRect(if (running) "#DC2626" else "#22C55E", 12)
 
-        val adbPort = SshForegroundService.activeAdbPort
-        if (adbPort > 0) {
-            adbStatusText.text = "Status ADB TCP: AKTIF (port $adbPort)"
-            adbStatusText.setTextColor(Color.parseColor("#4ADE80"))
+        val adbSt = SshForegroundService.lastAdbStatus
+        if (adbSt != null) {
+            adbStatusText.text = "Status ADB: ${adbSt.summary()}"
+            adbStatusText.setTextColor(
+                if (adbSt.isActive) Color.parseColor("#4ADE80") else Color.parseColor("#94A3B8")
+            )
         } else {
-            adbStatusText.text = "Status ADB TCP: MATI (mode USB)"
+            adbStatusText.text = "Status ADB: memeriksa..."
             adbStatusText.setTextColor(Color.parseColor("#94A3B8"))
         }
 
@@ -368,7 +374,7 @@ class MainActivity : Activity() {
             connectionInfo.text = "Belum terhubung ke Wi-Fi / LAN / VPN.\nPort SSH: ${cfg.port} | Port ADB: ${cfg.adbPort} | User: ${cfg.user}"
         } else {
             val sb = StringBuilder()
-            val activeAdb = SshForegroundService.activeAdbPort
+            val activeAdb = SshForegroundService.lastAdbStatus?.tcpPort ?: 0
             for (item in ips) {
                 sb.append("[${item.label}] ssh -o StrictHostKeyChecking=no -p ${cfg.port} ${cfg.user}@${item.ip}\n")
                 if (activeAdb > 0) {
@@ -383,6 +389,23 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+    }
+
+    private fun openDeveloperOptions() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                Toast.makeText(
+                    this,
+                    "Tap Build Number 7x untuk membuka Developer Options.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         }
     }

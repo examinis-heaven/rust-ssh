@@ -28,7 +28,7 @@ class SshForegroundService : Service() {
 
         val isRunning = AtomicBoolean(false)
         @Volatile
-        var activeAdbPort: Int = 0
+        var lastAdbStatus: AdbWirelessHelper.AdbStatus? = null
         private val logBuffer = CopyOnWriteArrayList<String>()
         private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
@@ -126,8 +126,8 @@ class SshForegroundService : Service() {
                 if (cfg.adbWireless) {
                     Thread {
                         appendLog("[INFO] Mengaktifkan ADB Wireless di port ${cfg.adbPort}...")
-                        val res = AdbWirelessHelper.enable(cfg.adbPort, cfg.useRoot)
-                        activeAdbPort = res.activePort
+                        val res = AdbWirelessHelper.enable(this, cfg.adbPort, cfg.useRoot)
+                        lastAdbStatus = res.status
                         if (res.success) {
                             appendLog("[OK] ${res.message}")
                         } else {
