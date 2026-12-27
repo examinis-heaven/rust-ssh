@@ -61,6 +61,15 @@
                 android:value="Portable OpenSSH-compatible SSH and SFTP server" />
         </service>
 
+        <service
+            android:name=".AdbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local Android Wireless Debugging mDNS pairing listener" />
+        </service>
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

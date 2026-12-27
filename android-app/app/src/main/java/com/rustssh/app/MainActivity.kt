@@ -402,10 +402,45 @@ class MainActivity : Activity() {
             pairingStatusText = pStatus
             pairCard.addView(pStatus)
 
-            val openDevBtn = makeSecondaryButton("1. Buka Developer Options / Wireless Debugging") {
-                openDeveloperOptions()
+            val notifPairBtn = Button(this).apply {
+                text = "Mulai Pairing via Notifikasi (Rekomendasi)"
+                textSize = 13f
+                isAllCaps = false
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = roundedRect("#0284C7", 8)
+                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setOnClickListener {
+                    saveInputs()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Izinkan Notifikasi dulu agar bisa input kode pairing dari bar notifikasi.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
+                    AdbPairingService.startPairing(this@MainActivity)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Notifikasi Pairing aktif! Buka Wireless Debugging -> Pair device with pairing code, lalu balas kode di bar notifikasi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    openDeveloperOptions()
+                }
             }
-            pairCard.addView(openDevBtn, marginBottom(dp(10)))
+            pairCard.addView(notifPairBtn, marginBottom(dp(10)))
+
+            val manualLabel = TextView(this).apply {
+                text = "Atau input manual (jika pakai Split-Screen / TV):"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(2), 0, dp(6))
+            }
+            pairCard.addView(manualLabel)
 
             val pairRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val pPort = makeInput("Port Pairing", "", InputType.TYPE_CLASS_NUMBER)
@@ -414,44 +449,35 @@ class MainActivity : Activity() {
             pairCodeInput = pCode
             pairRow.addView(pPort, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
             pairRow.addView(pCode, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            pairCard.addView(pairRow, marginBottom(dp(10)))
+            pairCard.addView(pairRow, marginBottom(dp(8)))
 
-            val pairBtn = Button(this).apply {
-                text = "2. Pair & Pindah ke Port ADB (1x Saja)"
-                textSize = 13f
-                isAllCaps = false
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = roundedRect("#0284C7", 8)
-                setPadding(dp(10), dp(11), dp(10), dp(11))
-                setOnClickListener {
-                    saveInputs()
-                    val c = readInputs()
-                    val portVal = pPort.text.toString().trim().toIntOrNull() ?: 0
-                    val codeVal = pCode.text.toString().trim()
-                    Thread {
-                        SshForegroundService.appendLog("[INFO] Pairing ADB Lokal ke 127.0.0.1:$portVal...")
-                        val (pairOk, pairMsg) = LocalAdbManager.pairLocal(this@MainActivity, portVal, codeVal)
-                        SshForegroundService.appendLog(if (pairOk) "[OK] $pairMsg" else "[WARN] $pairMsg")
-                        var finalMsg = pairMsg
+            val pairBtn = makeSecondaryButton("Pair Manual & Set Port ADB") {
+                saveInputs()
+                val c = readInputs()
+                val portVal = pPort.text.toString().trim().toIntOrNull() ?: 0
+                val codeVal = pCode.text.toString().trim()
+                Thread {
+                    SshForegroundService.appendLog("[INFO] Pairing ADB Lokal ke 127.0.0.1:$portVal...")
+                    val (pairOk, pairMsg) = LocalAdbManager.pairLocal(this@MainActivity, portVal, codeVal)
+                    SshForegroundService.appendLog(if (pairOk) "[OK] $pairMsg" else "[WARN] $pairMsg")
+                    var finalMsg = pairMsg
+                    if (pairOk) {
+                        Thread.sleep(350)
+                        SshForegroundService.appendLog("[INFO] Pairing sukses! Mengaktifkan tcpip:${c.adbPort}...")
+                        val (tcpOk, tcpMsg) = LocalAdbManager.enableTcpIpViaLocalAdb(this@MainActivity, c.adbPort)
+                        SshForegroundService.appendLog(if (tcpOk) "[OK] $tcpMsg" else "[WARN] $tcpMsg")
+                        finalMsg = tcpMsg
+                    }
+                    SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this@MainActivity)
+                    runOnUiThread {
                         if (pairOk) {
-                            Thread.sleep(350)
-                            SshForegroundService.appendLog("[INFO] Pairing sukses! Mengaktifkan tcpip:${c.adbPort}...")
-                            val (tcpOk, tcpMsg) = LocalAdbManager.enableTcpIpViaLocalAdb(this@MainActivity, c.adbPort)
-                            SshForegroundService.appendLog(if (tcpOk) "[OK] $tcpMsg" else "[WARN] $tcpMsg")
-                            finalMsg = tcpMsg
+                            pPort.setText("")
+                            pCode.setText("")
                         }
-                        SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this@MainActivity)
-                        runOnUiThread {
-                            if (pairOk) {
-                                pPort.setText("")
-                                pCode.setText("")
-                            }
-                            Toast.makeText(this@MainActivity, finalMsg, Toast.LENGTH_LONG).show()
-                            refreshUi()
-                        }
-                    }.start()
-                }
+                        Toast.makeText(this@MainActivity, finalMsg, Toast.LENGTH_LONG).show()
+                        refreshUi()
+                    }
+                }.start()
             }
             pairCard.addView(pairBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             adbTabContainer.addView(pairCard, marginBottom(dp(12)))
@@ -589,7 +615,7 @@ class MainActivity : Activity() {
                 pStatus.text = "Status: SUDAH TER-PAIR (kunci tersimpan permanen, tidak perlu pair ulang)"
                 pStatus.setTextColor(Color.parseColor("#4ADE80"))
             } else {
-                pStatus.text = "Status: Belum pairing. Gunakan Split-Screen -> Pair device with pairing code."
+                pStatus.text = "Status: Belum pairing. Klik tombol biru di bawah -> Pair with pairing code -> balas kode di bar notifikasi!"
                 pStatus.setTextColor(Color.parseColor("#FBBF24"))
             }
         }
