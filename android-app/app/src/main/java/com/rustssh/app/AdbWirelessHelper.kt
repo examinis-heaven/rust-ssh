@@ -88,7 +88,9 @@ object AdbWirelessHelper {
      * Multi-strategy ADB Wireless activation covering Android 7 through Android 15+:
      * 1. Direct setprop + ctl.restart adbd + stop/start adbd (works on userdebug / SELinux Permissive TV Boxes, e.g. Amlogic p291).
      * 2. Root (`su`) setprop + settings put global adb_enabled/adb_wifi_enabled + restart adbd (works on any rooted Android 7-15+).
-     * 3. WRITE_SECURE_SETTINGS via ContentResolver (works on non-root Android 7-15+ after one-time `adb shell pm grant`):
+     * 3. Android 11-15+ Local Wireless ADB (`LocalAdbManager`): connects to local adbd via mDNS using
+     *    the persisted RSA certificate (1-time pairing) and sends `tcpip:<port>` directly to `adbd` (zero root, zero PC).
+     * 4. WRITE_SECURE_SETTINGS via ContentResolver (works on non-root Android 7-15+ after one-time `adb shell pm grant`):
      *    - Android 11+ (API 30+): enables official `adb_wifi_enabled=1`
      *    - Custom ROMs (LineageOS/etc.): sets `adb_port=<port>` & `adb_enabled=1`
      */
@@ -120,7 +122,7 @@ object AdbWirelessHelper {
             )
         }
 
-        // Strategy 3: Non-root WRITE_SECURE_SETTINGS (Android 11+ Wireless Debugging & LineageOS/custom ROMs)
+        // If WRITE_SECURE_SETTINGS is granted on Android 11+, ensure Wireless Debugging is ON before LocalAdbManager connects
         if (canWriteSecure) {
             try {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
@@ -133,32 +135,41 @@ object AdbWirelessHelper {
                 }
                 Thread.sleep(300)
                 status = getStatus(context)
-                if (status.isActive) {
+                if (status.tcpPort == safePort) {
                     return AdbResult(
                         success = true,
                         status = status,
-                        message = if (status.tcpPort > 0) {
-                            "ADB Wireless aktif di port ${status.tcpPort} (via WRITE_SECURE_SETTINGS)"
-                        } else {
-                            "Wireless Debugging Android ${Build.VERSION.RELEASE} diaktifkan (via WRITE_SECURE_SETTINGS)"
-                        }
+                        message = "ADB Wireless aktif di port ${status.tcpPort} (via WRITE_SECURE_SETTINGS)"
                     )
                 }
             } catch (_: Exception) {
             }
         }
 
-        // Already enabled by user via Android 11+ Wireless Debugging?
+        // Strategy 3: Android 11-15+ Local Wireless ADB (1-time paired RSA key -> autoConnect -> tcpip:<port>)
+        if (LocalAdbManager.isSupported() && (LocalAdbManager.isPaired(context) || status.wifiDebuggingEnabled)) {
+            val (ok, localMsg) = LocalAdbManager.enableTcpIpViaLocalAdb(context, safePort, timeoutMs = 4500L)
+            status = getStatus(context)
+            if (ok) {
+                return AdbResult(
+                    success = true,
+                    status = status,
+                    message = localMsg
+                )
+            }
+        }
+
+        // Already enabled by user via Android 11+ Wireless Debugging (even if not yet paired for tcpip:5555)?
         if (status.wifiDebuggingEnabled) {
             return AdbResult(
                 success = true,
                 status = status,
-                message = "Wireless Debugging Android ${Build.VERSION.RELEASE} sudah aktif di Developer Options"
+                message = "Wireless Debugging aktif. Untuk pindah ke port $safePort permanen tanpa PC, lakukan Pairing 1x di panel ADB."
             )
         }
 
         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            "Perangkat Android ${Build.VERSION.RELEASE} non-root (${status.selinuxMode}): klik 'Pengaturan ADB/Dev' untuk aktifkan Wireless Debugging, atau jalankan sekali dari PC: adb shell pm grant com.rustssh.app android.permission.WRITE_SECURE_SETTINGS"
+            "Perangkat Android ${Build.VERSION.RELEASE} non-root (${status.selinuxMode}): klik 'Dev / Wireless ADB', nyalakan Wireless Debugging, lalu lakukan Pairing 1x di panel ADB untuk pindah ke port $safePort."
         } else {
             val errDetail = out1.trim().take(80).ifBlank { "SELinux ${status.selinuxMode}, non-root" }
             "Android ${Build.VERSION.RELEASE} memblokir setprop ($errDetail). Aktifkan lewat USB sekali: adb tcpip $safePort"

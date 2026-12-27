@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
@@ -30,18 +31,36 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
 
+    private var activeTab = 0 // 0 = SSH Server, 1 = ADB Wireless
+
+    // Header & Tabs
     private lateinit var statusBadge: TextView
+    private lateinit var tabSshBtn: Button
+    private lateinit var tabAdbBtn: Button
+    private lateinit var sshTabContainer: LinearLayout
+    private lateinit var adbTabContainer: LinearLayout
+
+    // SSH Tab Views
     private lateinit var toggleBtn: Button
+    private lateinit var sshConnectionInfo: TextView
     private lateinit var portInput: EditText
-    private lateinit var adbPortInput: EditText
     private lateinit var userInput: EditText
     private lateinit var passInput: EditText
     private lateinit var autoStartCheck: CheckBox
     private lateinit var keepAwakeCheck: CheckBox
     private lateinit var useRootCheck: CheckBox
-    private lateinit var adbWirelessCheck: CheckBox
+
+    // ADB Tab Views
+    private lateinit var adbStatusBadge: TextView
     private lateinit var adbStatusText: TextView
-    private lateinit var connectionInfo: TextView
+    private lateinit var adbConnectionInfo: TextView
+    private lateinit var adbPortInput: EditText
+    private lateinit var adbWirelessCheck: CheckBox
+    private var pairingStatusText: TextView? = null
+    private var pairPortInput: EditText? = null
+    private var pairCodeInput: EditText? = null
+
+    // Shared Compact Log
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
 
@@ -53,6 +72,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
 
+        val cfg = SshConfig.load(this)
+
         val rootScroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0F172A"))
             isFillViewport = true
@@ -60,43 +81,81 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
+            setPadding(dp(18), dp(20), dp(18), dp(20))
         }
         rootScroll.addView(root, MATCH_PARENT, WRAP_CONTENT)
 
-        // Header
+        // ── Compact Header ───────────────────────────────────────────────
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Rust SSH Server"
-            textSize = 22f
+            text = "Rust SSH"
+            textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
+        val versionTag = TextView(this).apply {
+            text = " v0.2.4"
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+        }
+        val titleGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            addView(title)
+            addView(versionTag)
+        }
         statusBadge = TextView(this).apply {
             text = "STOPPED"
-            textSize = 12f
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
-        titleRow.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        titleRow.addView(titleGroup, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         titleRow.addView(statusBadge)
-        root.addView(titleRow)
+        root.addView(titleRow, marginBottom(dp(14)))
 
-        val subtitle = TextView(this).apply {
-            text = "v0.2.4 • Portable OpenSSH-Compatible SSH & SFTP (Zero Root)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(4), 0, dp(16))
+        // ── 2-Menu Segmented Switcher (SSH Server | ADB Wireless) ────────
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedRect("#1E293B", 12)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        root.addView(subtitle)
+        tabSshBtn = Button(this).apply {
+            text = "SSH Server"
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            isFocusable = true
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { switchTab(0) }
+        }
+        tabAdbBtn = Button(this).apply {
+            text = "ADB Wireless"
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            isFocusable = true
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { switchTab(1) }
+        }
+        tabBar.addView(tabSshBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        tabBar.addView(tabAdbBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        root.addView(tabBar, marginBottom(dp(14)))
 
-        // Primary 1-Click START / STOP button (default focus for Android TV remote!)
+        // ═════════════════════════════════════════════════════════════════
+        // MENU 1: SSH SERVER
+        // ═════════════════════════════════════════════════════════════════
+        sshTabContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        // Primary 1-Click START / STOP button (default focus for Android TV remote)
         toggleBtn = Button(this).apply {
-            textSize = 17f
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             isFocusable = true
@@ -111,166 +170,307 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(toggleBtn, marginBottom(dp(16)))
-        toggleBtn.requestFocus()
+        sshTabContainer.addView(toggleBtn, marginBottom(dp(12)))
 
-        // Config Card
-        val cfg = SshConfig.load(this)
-        val cfgCard = makeCard()
-        cfgCard.addView(sectionLabel("Konfigurasi Server"))
-
-        portInput = makeInput("Port SSH (contoh: 2222)", cfg.port.toString(), InputType.TYPE_CLASS_NUMBER)
-        adbPortInput = makeInput("Port ADB (contoh: 5555)", cfg.adbPort.toString(), InputType.TYPE_CLASS_NUMBER)
-        userInput = makeInput("Username (contoh: admin)", cfg.user, InputType.TYPE_CLASS_TEXT)
-        passInput = makeInput("Password (kosongkan = tanpa password)", cfg.pass, InputType.TYPE_CLASS_TEXT)
-
-        cfgCard.addView(fieldLabel("Port SSH"))
-        cfgCard.addView(portInput, marginBottom(dp(10)))
-        cfgCard.addView(fieldLabel("Port ADB Wireless"))
-        cfgCard.addView(adbPortInput, marginBottom(dp(10)))
-        cfgCard.addView(fieldLabel("Username"))
-        cfgCard.addView(userInput, marginBottom(dp(10)))
-        cfgCard.addView(fieldLabel("Password"))
-        cfgCard.addView(passInput, marginBottom(dp(10)))
-
-        adbWirelessCheck = CheckBox(this).apply {
-            text = "Aktifkan ADB Wireless otomatis saat START (setprop + restart adbd)"
-            isChecked = cfg.adbWireless
+        // SSH Connection Info Card
+        val sshConnCard = makeCard()
+        sshConnCard.addView(sectionLabel("Alamat Koneksi SSH"))
+        sshConnectionInfo = TextView(this).apply {
+            textSize = 12.5f
+            typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#38BDF8"))
-            setOnCheckedChangeListener { _, _ -> saveInputs() }
+            setPadding(0, dp(2), 0, dp(10))
         }
+        sshConnCard.addView(sshConnectionInfo)
+        val sshConnBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val copySshBtn = makeSecondaryButton("Copy SSH") {
+            val c = readInputs()
+            val firstIp = NetworkHelper.getLocalIps(this).firstOrNull()?.ip ?: "<IP-ANDROID>"
+            copyToClipboard("SSH Command", "ssh -o StrictHostKeyChecking=no -p ${c.port} ${c.user}@$firstIp")
+        }
+        val refreshBtn = makeSecondaryButton("Refresh IP") {
+            refreshStatusAsync()
+        }
+        sshConnBtnRow.addView(copySshBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        sshConnBtnRow.addView(refreshBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        sshConnCard.addView(sshConnBtnRow)
+        sshTabContainer.addView(sshConnCard, marginBottom(dp(12)))
+
+        // SSH Config Card
+        val sshCfgCard = makeCard()
+        sshCfgCard.addView(sectionLabel("Konfigurasi SSH"))
+
+        portInput = makeInput("2222", cfg.port.toString(), InputType.TYPE_CLASS_NUMBER)
+        userInput = makeInput("admin", cfg.user, InputType.TYPE_CLASS_TEXT)
+        passInput = makeInput("Kosong = tanpa password", cfg.pass, InputType.TYPE_CLASS_TEXT)
+
+        // Compact 2-column row for Port & Username
+        val portUserRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val portCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(fieldLabel("Port SSH"))
+            addView(portInput)
+        }
+        val userCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(fieldLabel("Username"))
+            addView(userInput)
+        }
+        portUserRow.addView(portCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        portUserRow.addView(userCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f))
+        sshCfgCard.addView(portUserRow, marginBottom(dp(10)))
+
+        sshCfgCard.addView(fieldLabel("Password"))
+        sshCfgCard.addView(passInput, marginBottom(dp(10)))
+
         autoStartCheck = CheckBox(this).apply {
-            text = "Auto-Start saat HP/TV nyala (Survive Reboot)"
+            text = "Auto-Start saat perangkat menyala"
+            textSize = 13f
             isChecked = cfg.autoStart
             setTextColor(Color.parseColor("#E2E8F0"))
             setOnCheckedChangeListener { _, _ -> saveInputs() }
         }
         keepAwakeCheck = CheckBox(this).apply {
-            text = "Keep Awake (cegah Wi-Fi/CPU sleep saat SSH aktif)"
+            text = "Keep Awake (cegah Wi-Fi/CPU sleep)"
+            textSize = 13f
             isChecked = cfg.keepAwake
             setTextColor(Color.parseColor("#E2E8F0"))
             setOnCheckedChangeListener { _, _ -> saveInputs() }
         }
         val suDetected = SshForegroundService.findSuBinary() != null
         useRootCheck = CheckBox(this).apply {
-            text = if (suDetected) {
-                "Mode Root (su -> Full Akses uid=0) [su terdeteksi]"
-            } else {
-                "Mode Root (su -> Full Akses uid=0) [tidak tersedia di perangkat ini]"
-            }
+            text = if (suDetected) "Mode Root (su -> uid=0)" else "Mode Root (tidak tersedia)"
+            textSize = 13f
             isEnabled = suDetected
             isChecked = suDetected && cfg.useRoot
             setTextColor(if (suDetected) Color.parseColor("#4ADE80") else Color.parseColor("#64748B"))
             setOnCheckedChangeListener { _, _ -> saveInputs() }
         }
-        cfgCard.addView(adbWirelessCheck)
-        cfgCard.addView(autoStartCheck)
-        cfgCard.addView(keepAwakeCheck)
-        cfgCard.addView(useRootCheck)
-        root.addView(cfgCard, marginBottom(dp(14)))
+        sshCfgCard.addView(autoStartCheck)
+        sshCfgCard.addView(keepAwakeCheck)
+        sshCfgCard.addView(useRootCheck)
+        sshTabContainer.addView(sshCfgCard, marginBottom(dp(12)))
 
-        // Quick ADB Wireless Control Card
-        val adbCard = makeCard()
-        adbCard.addView(sectionLabel("Kontrol ADB Wireless (Port 5555)"))
-        adbStatusText = TextView(this).apply {
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(2), 0, dp(8))
-            text = "Status ADB TCP: memeriksa..."
-        }
-        adbCard.addView(adbStatusText)
-        val adbBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val adbOnBtn = makeSecondaryButton("Aktifkan ADB") {
-            saveInputs()
-            val c = readInputs()
-            Thread {
-                SshForegroundService.appendLog("[INFO] Mengaktifkan ADB Wireless port ${c.adbPort}...")
-                val res = AdbWirelessHelper.enable(this, c.adbPort, c.useRoot)
-                SshForegroundService.lastAdbStatus = res.status
-                SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
-                runOnUiThread {
-                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
-                    refreshUi()
-                }
-            }.start()
-        }
-        val adbOffBtn = makeSecondaryButton("Matikan ADB") {
-            val c = readInputs()
-            Thread {
-                SshForegroundService.appendLog("[INFO] Mematikan ADB Wireless...")
-                val res = AdbWirelessHelper.disable(this, c.useRoot)
-                SshForegroundService.lastAdbStatus = res.status
-                SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
-                runOnUiThread {
-                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
-                    refreshUi()
-                }
-            }.start()
-        }
-        val devSettingsBtn = makeSecondaryButton("Dev / Wireless ADB") {
-            openDeveloperOptions()
-        }
-        adbBtnRow.addView(adbOnBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        adbBtnRow.addView(adbOffBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        adbBtnRow.addView(devSettingsBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        adbCard.addView(adbBtnRow)
-        root.addView(adbCard, marginBottom(dp(14)))
-
-        // Connection Info Card
-        val connCard = makeCard()
-        connCard.addView(sectionLabel("Alamat Koneksi SSH"))
-        connectionInfo = TextView(this).apply {
-            textSize = 13f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(0, dp(6), 0, dp(10))
-        }
-        connCard.addView(connectionInfo)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val copyBtn = makeSecondaryButton("Copy SSH Command") {
-            val c = readInputs()
-            val firstIp = NetworkHelper.getLocalIps(this).firstOrNull()?.ip ?: "<IP-ANDROID>"
-            val cmd = "ssh -o StrictHostKeyChecking=no -p ${c.port} ${c.user}@$firstIp"
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("SSH Command", cmd))
-            Toast.makeText(this, "Disalin: $cmd", Toast.LENGTH_SHORT).show()
-        }
-        val refreshBtn = makeSecondaryButton("Refresh IP") {
-            Thread {
-                SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this)
-                runOnUiThread { refreshUi() }
-            }.start()
-        }
-        btnRow.addView(copyBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        btnRow.addView(refreshBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        connCard.addView(btnRow)
-        root.addView(connCard, marginBottom(dp(14)))
-
-        // Permissions Helper Card (Storage + Battery)
+        // Permissions Helper (Compact 2-button bar)
         val permCard = makeCard()
-        permCard.addView(sectionLabel("Izin Tambahan (Disarankan untuk SFTP & Background)"))
+        permCard.addView(sectionLabel("Izin Sistem (SFTP & Background)"))
         val permRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         }
-        val storageBtn = makeSecondaryButton("Izin File (/sdcard)") {
-            openAllFilesPermission()
-        }
-        val batteryBtn = makeSecondaryButton("Anti-Sleep Baterai") {
-            requestIgnoreBatteryOptimization()
-        }
+        val storageBtn = makeSecondaryButton("Izin File (/sdcard)") { openAllFilesPermission() }
+        val batteryBtn = makeSecondaryButton("Anti-Sleep Baterai") { requestIgnoreBatteryOptimization() }
         permRow.addView(storageBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
         permRow.addView(batteryBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         permCard.addView(permRow)
-        root.addView(permCard, marginBottom(dp(14)))
+        sshTabContainer.addView(permCard, marginBottom(dp(12)))
 
-        // Live Log Card
+        root.addView(sshTabContainer)
+
+        // ═════════════════════════════════════════════════════════════════
+        // MENU 2: ADB WIRELESS
+        // ═════════════════════════════════════════════════════════════════
+        adbTabContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+
+        // ADB Status & Connection Card
+        val adbStatusCard = makeCard()
+        val adbHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        adbHeaderRow.addView(sectionLabel("Status ADB Wireless"), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        adbStatusBadge = TextView(this).apply {
+            text = "OFF"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
+        adbHeaderRow.addView(adbStatusBadge)
+        adbStatusCard.addView(adbHeaderRow)
+
+        adbStatusText = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(4), 0, dp(6))
+            text = "Memeriksa status ADB..."
+        }
+        adbStatusCard.addView(adbStatusText)
+
+        adbConnectionInfo = TextView(this).apply {
+            textSize = 12.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#4ADE80"))
+            setPadding(0, 0, 0, dp(10))
+        }
+        adbStatusCard.addView(adbConnectionInfo)
+
+        val adbCopyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val copyAdbBtn = makeSecondaryButton("Copy ADB Connect") {
+            val c = readInputs()
+            val activePort = SshForegroundService.lastAdbStatus?.tcpPort?.takeIf { it > 0 } ?: c.adbPort
+            val firstIp = NetworkHelper.getLocalIps(this).firstOrNull()?.ip ?: "<IP-ANDROID>"
+            copyToClipboard("ADB Command", "adb connect $firstIp:$activePort")
+        }
+        val refreshAdbBtn = makeSecondaryButton("Cek Status") {
+            refreshStatusAsync()
+        }
+        adbCopyRow.addView(copyAdbBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        adbCopyRow.addView(refreshAdbBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        adbStatusCard.addView(adbCopyRow)
+        adbTabContainer.addView(adbStatusCard, marginBottom(dp(12)))
+
+        // ADB Config & Action Card
+        val adbControlCard = makeCard()
+        adbControlCard.addView(sectionLabel("Konfigurasi & Kontrol ADB"))
+        adbPortInput = makeInput("5555", cfg.adbPort.toString(), InputType.TYPE_CLASS_NUMBER)
+        adbControlCard.addView(fieldLabel("Port TCP ADB"))
+        adbControlCard.addView(adbPortInput, marginBottom(dp(8)))
+
+        adbWirelessCheck = CheckBox(this).apply {
+            text = "Otomatis aktifkan ADB saat START SSH"
+            textSize = 13f
+            isChecked = cfg.adbWireless
+            setTextColor(Color.parseColor("#38BDF8"))
+            setOnCheckedChangeListener { _, _ -> saveInputs() }
+        }
+        adbControlCard.addView(adbWirelessCheck, marginBottom(dp(10)))
+
+        val adbActionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val adbOnBtn = Button(this).apply {
+            text = "Aktifkan ADB"
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundedRect("#16A34A", 8)
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            setOnClickListener {
+                saveInputs()
+                val c = readInputs()
+                Thread {
+                    SshForegroundService.appendLog("[INFO] Mengaktifkan ADB Wireless port ${c.adbPort}...")
+                    val res = AdbWirelessHelper.enable(this@MainActivity, c.adbPort, c.useRoot)
+                    SshForegroundService.lastAdbStatus = res.status
+                    SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                        refreshUi()
+                    }
+                }.start()
+            }
+        }
+        val adbOffBtn = Button(this).apply {
+            text = "Matikan ADB"
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundedRect("#475569", 8)
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            setOnClickListener {
+                val c = readInputs()
+                Thread {
+                    SshForegroundService.appendLog("[INFO] Mematikan ADB Wireless...")
+                    val res = AdbWirelessHelper.disable(this@MainActivity, c.useRoot)
+                    SshForegroundService.lastAdbStatus = res.status
+                    SshForegroundService.appendLog(if (res.success) "[OK] ${res.message}" else "[WARN] ${res.message}")
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
+                        refreshUi()
+                    }
+                }.start()
+            }
+        }
+        adbActionRow.addView(adbOnBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        adbActionRow.addView(adbOffBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        adbControlCard.addView(adbActionRow)
+        adbTabContainer.addView(adbControlCard, marginBottom(dp(12)))
+
+        // Android 11+ One-Time Local Wireless Pairing Card
+        if (LocalAdbManager.isSupported()) {
+            val pairCard = makeCard()
+            pairCard.addView(sectionLabel("Pairing Lokal 1x Saja (Android 11+)"))
+
+            val pStatus = TextView(this).apply {
+                textSize = 12f
+                setPadding(0, dp(2), 0, dp(8))
+            }
+            pairingStatusText = pStatus
+            pairCard.addView(pStatus)
+
+            val openDevBtn = makeSecondaryButton("1. Buka Developer Options / Wireless Debugging") {
+                openDeveloperOptions()
+            }
+            pairCard.addView(openDevBtn, marginBottom(dp(10)))
+
+            val pairRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val pPort = makeInput("Port Pairing", "", InputType.TYPE_CLASS_NUMBER)
+            val pCode = makeInput("Kode 6 Digit", "", InputType.TYPE_CLASS_NUMBER)
+            pairPortInput = pPort
+            pairCodeInput = pCode
+            pairRow.addView(pPort, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            pairRow.addView(pCode, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            pairCard.addView(pairRow, marginBottom(dp(10)))
+
+            val pairBtn = Button(this).apply {
+                text = "2. Pair & Pindah ke Port ADB (1x Saja)"
+                textSize = 13f
+                isAllCaps = false
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = roundedRect("#0284C7", 8)
+                setPadding(dp(10), dp(11), dp(10), dp(11))
+                setOnClickListener {
+                    saveInputs()
+                    val c = readInputs()
+                    val portVal = pPort.text.toString().trim().toIntOrNull() ?: 0
+                    val codeVal = pCode.text.toString().trim()
+                    Thread {
+                        SshForegroundService.appendLog("[INFO] Pairing ADB Lokal ke 127.0.0.1:$portVal...")
+                        val (pairOk, pairMsg) = LocalAdbManager.pairLocal(this@MainActivity, portVal, codeVal)
+                        SshForegroundService.appendLog(if (pairOk) "[OK] $pairMsg" else "[WARN] $pairMsg")
+                        var finalMsg = pairMsg
+                        if (pairOk) {
+                            Thread.sleep(350)
+                            SshForegroundService.appendLog("[INFO] Pairing sukses! Mengaktifkan tcpip:${c.adbPort}...")
+                            val (tcpOk, tcpMsg) = LocalAdbManager.enableTcpIpViaLocalAdb(this@MainActivity, c.adbPort)
+                            SshForegroundService.appendLog(if (tcpOk) "[OK] $tcpMsg" else "[WARN] $tcpMsg")
+                            finalMsg = tcpMsg
+                        }
+                        SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this@MainActivity)
+                        runOnUiThread {
+                            if (pairOk) {
+                                pPort.setText("")
+                                pCode.setText("")
+                            }
+                            Toast.makeText(this@MainActivity, finalMsg, Toast.LENGTH_LONG).show()
+                            refreshUi()
+                        }
+                    }.start()
+                }
+            }
+            pairCard.addView(pairBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            adbTabContainer.addView(pairCard, marginBottom(dp(12)))
+        } else {
+            // Android 7-10 info card
+            val legacyCard = makeCard()
+            legacyCard.addView(sectionLabel("Info Android ${Build.VERSION.RELEASE}"))
+            val infoText = TextView(this).apply {
+                text = "Pada TV Box (SELinux Permissive) atau perangkat Root, klik 'Aktifkan ADB' di atas untuk langsung membuka port 5555 tanpa PC.\nJika diblokir SELinux Enforcing non-root, jalankan sekali lewat USB: adb tcpip 5555."
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+            }
+            legacyCard.addView(infoText)
+            adbTabContainer.addView(legacyCard, marginBottom(dp(12)))
+        }
+
+        root.addView(adbTabContainer)
+
+        // ── Shared Compact Live Log ──────────────────────────────────────
         val logCard = makeCard()
         val logHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -291,24 +491,23 @@ class MainActivity : Activity() {
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#CBD5E1"))
-            text = "Klik START SSH untuk menyalakan server..."
+            text = "Siap. Pilih menu SSH Server atau ADB Wireless."
         }
         logScroll.addView(logView, MATCH_PARENT, WRAP_CONTENT)
-        logCard.addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(180)).apply {
+        logCard.addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(135)).apply {
             topMargin = dp(8)
         })
         root.addView(logCard)
 
         setContentView(rootScroll)
+        switchTab(0)
+        toggleBtn.requestFocus()
     }
 
     override fun onStart() {
         super.onStart()
         SshForegroundService.addListener(stateListener)
-        Thread {
-            SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this)
-            runOnUiThread { refreshUi() }
-        }.start()
+        refreshStatusAsync()
         refreshUi()
     }
 
@@ -316,6 +515,25 @@ class MainActivity : Activity() {
         SshForegroundService.removeListener(stateListener)
         saveInputs()
         super.onStop()
+    }
+
+    private fun switchTab(tabIndex: Int) {
+        activeTab = tabIndex
+        sshTabContainer.visibility = if (tabIndex == 0) View.VISIBLE else View.GONE
+        adbTabContainer.visibility = if (tabIndex == 1) View.VISIBLE else View.GONE
+
+        tabSshBtn.background = roundedRect(if (tabIndex == 0) "#2563EB" else "#1E293B", 9)
+        tabSshBtn.setTextColor(if (tabIndex == 0) Color.WHITE else Color.parseColor("#94A3B8"))
+
+        tabAdbBtn.background = roundedRect(if (tabIndex == 1) "#2563EB" else "#1E293B", 9)
+        tabAdbBtn.setTextColor(if (tabIndex == 1) Color.WHITE else Color.parseColor("#94A3B8"))
+    }
+
+    private fun refreshStatusAsync() {
+        Thread {
+            SshForegroundService.lastAdbStatus = AdbWirelessHelper.getStatus(this)
+            runOnUiThread { refreshUi() }
+        }.start()
     }
 
     private fun readInputs(): SshConfig {
@@ -341,21 +559,39 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         val running = SshForegroundService.isRunning.get()
-        statusBadge.text = if (running) "RUNNING" else "STOPPED"
-        statusBadge.background = roundedRect(if (running) "#16A34A" else "#475569", 12)
+        statusBadge.text = if (running) "SSH ON" else "SSH OFF"
+        statusBadge.background = roundedRect(if (running) "#16A34A" else "#475569", 10)
 
         toggleBtn.text = if (running) "STOP SSH SERVER" else "START SSH SERVER"
         toggleBtn.background = roundedRect(if (running) "#DC2626" else "#22C55E", 12)
 
         val adbSt = SshForegroundService.lastAdbStatus
         if (adbSt != null) {
-            adbStatusText.text = "Status ADB: ${adbSt.summary()}"
+            adbStatusBadge.text = when {
+                adbSt.tcpPort > 0 -> "PORT ${adbSt.tcpPort}"
+                adbSt.wifiDebuggingEnabled -> "WI-FI DBG"
+                else -> "OFF"
+            }
+            adbStatusBadge.background = roundedRect(if (adbSt.isActive) "#16A34A" else "#475569", 10)
+            adbStatusText.text = adbSt.summary()
             adbStatusText.setTextColor(
                 if (adbSt.isActive) Color.parseColor("#4ADE80") else Color.parseColor("#94A3B8")
             )
         } else {
-            adbStatusText.text = "Status ADB: memeriksa..."
+            adbStatusBadge.text = "..."
+            adbStatusBadge.background = roundedRect("#475569", 10)
+            adbStatusText.text = "Memeriksa status ADB..."
             adbStatusText.setTextColor(Color.parseColor("#94A3B8"))
+        }
+
+        pairingStatusText?.let { pStatus ->
+            if (LocalAdbManager.isPaired(this)) {
+                pStatus.text = "Status: SUDAH TER-PAIR (kunci tersimpan permanen, tidak perlu pair ulang)"
+                pStatus.setTextColor(Color.parseColor("#4ADE80"))
+            } else {
+                pStatus.text = "Status: Belum pairing. Gunakan Split-Screen -> Pair device with pairing code."
+                pStatus.setTextColor(Color.parseColor("#FBBF24"))
+            }
         }
 
         refreshConnectionInfo()
@@ -371,18 +607,25 @@ class MainActivity : Activity() {
         val cfg = readInputs()
         val ips = NetworkHelper.getLocalIps(this)
         if (ips.isEmpty()) {
-            connectionInfo.text = "Belum terhubung ke Wi-Fi / LAN / VPN.\nPort SSH: ${cfg.port} | Port ADB: ${cfg.adbPort} | User: ${cfg.user}"
+            sshConnectionInfo.text = "Belum terhubung ke Wi-Fi / LAN / VPN.\nPort: ${cfg.port} • User: ${cfg.user}"
+            adbConnectionInfo.text = "Belum terhubung ke jaringan Wi-Fi / LAN."
         } else {
-            val sb = StringBuilder()
-            val activeAdb = SshForegroundService.lastAdbStatus?.tcpPort ?: 0
+            val sshSb = StringBuilder()
+            val adbSb = StringBuilder()
+            val activeAdb = SshForegroundService.lastAdbStatus?.tcpPort?.takeIf { it > 0 } ?: cfg.adbPort
             for (item in ips) {
-                sb.append("[${item.label}] ssh -o StrictHostKeyChecking=no -p ${cfg.port} ${cfg.user}@${item.ip}\n")
-                if (activeAdb > 0) {
-                    sb.append("[ADB]   adb connect ${item.ip}:$activeAdb\n")
-                }
+                sshSb.append("[${item.label}] ssh -o StrictHostKeyChecking=no -p ${cfg.port} ${cfg.user}@${item.ip}\n")
+                adbSb.append("[${item.label}] adb connect ${item.ip}:$activeAdb\n")
             }
-            connectionInfo.text = sb.toString().trimEnd()
+            sshConnectionInfo.text = sshSb.toString().trimEnd()
+            adbConnectionInfo.text = adbSb.toString().trimEnd()
         }
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(this, "Disalin: $text", Toast.LENGTH_SHORT).show()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -399,11 +642,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             try {
                 startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
-                Toast.makeText(
-                    this,
-                    "Tap Build Number 7x untuk membuka Developer Options.",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, "Tap Build Number 7x untuk membuka Developer Options.", Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
             }
@@ -436,7 +675,7 @@ class MainActivity : Activity() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             if (pm.isIgnoringBatteryOptimizations(packageName)) {
-                Toast.makeText(this, "Optimasi baterai sudah dinonaktifkan untuk aplikasi ini.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Optimasi baterai sudah dinonaktifkan.", Toast.LENGTH_SHORT).show()
                 return
             }
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -444,7 +683,7 @@ class MainActivity : Activity() {
             }
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(this, "Buka Pengaturan Baterai secara manual di perangkat ini.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Buka Pengaturan Baterai secara manual.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -456,7 +695,7 @@ class MainActivity : Activity() {
 
     private fun sectionLabel(text: String): TextView = TextView(this).apply {
         this.text = text
-        textSize = 14f
+        textSize = 13.5f
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.parseColor("#F8FAFC"))
         setPadding(0, 0, 0, dp(6))
@@ -464,7 +703,7 @@ class MainActivity : Activity() {
 
     private fun fieldLabel(text: String): TextView = TextView(this).apply {
         this.text = text
-        textSize = 12f
+        textSize = 11.5f
         setTextColor(Color.parseColor("#94A3B8"))
         setPadding(0, 0, 0, dp(4))
     }
@@ -473,10 +712,11 @@ class MainActivity : Activity() {
         hint = hintText
         setText(value)
         inputType = inputTypeFlag
+        textSize = 14f
         setTextColor(Color.WHITE)
         setHintTextColor(Color.parseColor("#64748B"))
         background = roundedRect("#0F172A", 8)
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        setPadding(dp(12), dp(9), dp(12), dp(9))
     }
 
     private fun makeSecondaryButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
@@ -485,7 +725,7 @@ class MainActivity : Activity() {
         isAllCaps = false
         setTextColor(Color.WHITE)
         background = roundedRect("#334155", 8)
-        setPadding(dp(10), dp(8), dp(10), dp(8))
+        setPadding(dp(10), dp(9), dp(10), dp(9))
         setOnClickListener { onClick() }
     }
 
